@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Empathetic Robot</title>
+    <!-- React dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+    <style>
+        body {
+            font-family: 'Arial', sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f5f5f5;
+            color: #333;
+        }
+        
+        .app-container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        .robot-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-bottom: 30px;
+        }
+        
+        .robot-image {
+            width: 250px;
+            height: 250px;
+            border-radius: 50%;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+        }
+        
+        .chat-container {
+            width: 100%;
+            height: 400px;
+            overflow-y: auto;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 20px;
+            background-color: white;
+        }
+        
+        .message {
+            margin-bottom: 15px;
+            padding: 10px;
+            border-radius: 8px;
+            max-width: 80%;
+        }
+        
+        .user-message {
+            background-color: #e3f2fd;
+            align-self: flex-end;
+            margin-left: auto;
+        }
+        
+        .robot-message {
+            background-color: #f1f1f1;
+            align-self: flex-start;
+        }
+        
+        .input-container {
+            display: flex;
+            width: 100%;
+        }
+        
+        .message-input {
+            flex-grow: 1;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 16px;
+        }
+        
+        .send-button {
+            padding: 10px 20px;
+            margin-left: 10px;
+            background-color: #4caf50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        
+        .emotion-indicator {
+            margin-top: 10px;
+            font-style: italic;
+            color: #666;
+        }
+        
+        .audio-control {
+            margin-top: 10px;
+        }
+        
+        .loading {
+            text-align: center;
+            color: #666;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        // Initialize database connection
+        const room = new WebsimSocket();
+
+        // Array of voice options
+        const voiceOptions = [
+            "en-male", "en-female", "fr-male", "fr-female", 
+            "de-male", "de-female", "es-male", "es-female"
+        ];
+        
+        // Main App Component
+        const App = () => {
+            const [messages, setMessages] = React.useState([]);
+            const [inputValue, setInputValue] = React.useState('');
+            const [loading, setLoading] = React.useState(false);
+            const [robotImage, setRobotImage] = React.useState(null);
+            const [currentMood, setCurrentMood] = React.useState('neutral');
+            const [detectedEmotion, setDetectedEmotion] = React.useState(null);
+            const [audioUrl, setAudioUrl] = React.useState(null);
+            const [conversationHistory, setConversationHistory] = React.useState([]);
+            const [patches, setPatches] = React.useState([]);
+            const chatContainerRef = React.useRef(null);
+            
+            // Load patches on component mount
+            React.useEffect(() => {
+                async function loadPatches() {
+                    const patchList = room.collection('patch').getList();
+                    setPatches(patchList);
+                    
+                    // Apply patches here (in a real implementation)
+                    // This would execute any JavaScript from the patches
+                    for (const patch of patchList) {
+                        try {
+                            // In a real implementation, there would be sandbox evaluation
+                            // of the patch code before applying it
+                            console.log(`Applied patch: ${patch.id}`);
+                        } catch (error) {
+                            console.error(`Error applying patch ${patch.id}:`, error);
+                        }
+                    }
+                }
+                
+                loadPatches();
+                generateRobotImage("A friendly cartoon robot with expressive eyes, neutral expression, digital assistant");
+            }, []);
+            
+            // Auto-scroll to bottom of chat
+            React.useEffect(() => {
+                if (chatContainerRef.current) {
+                    chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+                }
+            }, [messages]);
+            
+            // Generate robot image based on current mood
+            const generateRobotImage = async (prompt) => {
+                setLoading(true);
+                try {
+                    const result = await websim.imageGen({
+                        prompt: prompt,
+                        aspect_ratio: "1:1",
+                    });
+                    setRobotImage(result.url);
+                } catch (error) {
+                    console.error("Error generating image:", error);
+                }
+                setLoading(false);
+            };
+            
+            // Detect emotion in the user's message
+            const detectEmotion = async (text) => {
+                try {
+                    const completion = await websim.chat.completions.create({
+                        messages: [
+                            {
+                                role: "system",
+                                content: `Analyze the text and determine the primary emotion expressed. 
+                                Respond directly with JSON, following this JSON schema, and no other text.
+                                {
+                                  "emotion": string, // One of: happy, sad, angry, anxious, excited, neutral, confused
+                                  "confidence": number, // 0-1 scale
+                                  "suggestion": string // Brief suggestion on how to respond empathetically
+                                }`
+                            },
+                            {
+                                role: "user",
+                                content: text
+                            }
+                        ],
+                        json: true
+                    });
+                    
+                    const result = JSON.parse(completion.content);
+                    setDetectedEmotion(result);
+                    return result;
+                } catch (error) {
+                    console.error("Error detecting emotion:", error);
+                    return { emotion: "neutral", confidence: 0.5, suggestion: "Respond in a balanced tone" };
+                }
+            };
+            
+            // Generate robot response
+            const generateResponse = async (userMessage, emotion) => {
+                try {
+                    // Add user message to conversation history
+                    const newHistory = [...conversationHistory, { 
+                        role: "user", 
+                        content: userMessage 
+                    }];
+                    
+                    // Limit history to the last 10 messages
+                    const limitedHistory = newHistory.slice(-10);
+                    
+                    const completion = await websim.chat.completions.create({
+                        messages: [
+                            {
+                                role: "system",
+                                content: `You are an empathetic robot assistant. The user's detected emotion is: ${emotion.emotion} (confidence: ${emotion.confidence}).
+                                ${emotion.suggestion}
+                                Keep your responses concise (under 100 words), helpful, and compassionate.
+                                If the user seems distressed, prioritize emotional support.
+                                Be conversational but don't pretend to be human - embrace your robot identity.`
+                            },
+                            ...limitedHistory
+                        ]
+                    });
+                    
+                    const robotResponse = completion.content;
+                    
+                    // Update conversation history with bot's response
+                    setConversationHistory([...limitedHistory, { 
+                        role: "assistant", 
+                        content: robotResponse 
+                    }]);
+                    
+                    return robotResponse;
+                } catch (error) {
+                    console.error("Error generating response:", error);
+                    return "I'm having trouble processing that right now. Could you try again?";
+                }
+            };
+            
+            // Generate speech for robot's response
+            const generateSpeech = async (text) => {
+                try {
+                    // Select a random voice
+                    const randomVoice = voiceOptions[Math.floor(Math.random() * voiceOptions.length)];
+                    
+                    const result = await websim.textToSpeech({
+                        text: text,
+                        voice: randomVoice
+                    });
+                    
+                    setAudioUrl(result.url);
+                    return result.url;
+                } catch (error) {
+                    console.error("Error generating speech:", error);
+                    return null;
+                }
+            };
+            
+            // Handle user message submission
+            const handleSendMessage = async () => {
+                if (!inputValue.trim()) return;
+                
+                // Add user message to chat
+                const userMessage = inputValue.trim();
+                setMessages(prev => [...prev, { sender: 'user', text: userMessage }]);
+                setInputValue('');
+                setLoading(true);
+                
+                // Detect emotion
+                const emotion = await detectEmotion(userMessage);
+                
+                // Update robot's visual mood based on detected emotion
+                const moodMap = {
+                    happy: "A friendly cartoon robot with a happy smile, bright eyes, cheerful expression",
+                    sad: "A sympathetic cartoon robot with a concerned expression, gentle eyes, comforting appearance",
+                    angry: "A calm cartoon robot with a patient expression, steady gaze, de-escalating demeanor",
+                    anxious: "A soothing cartoon robot with a reassuring expression, stable posture, calming appearance",
+                    excited: "An enthusiastic cartoon robot with animated eyes, engaged expression, energetic appearance",
+                    neutral: "A friendly cartoon robot with expressive eyes, neutral expression, digital assistant",
+                    confused: "A helpful cartoon robot with a thoughtful expression, attentive posture, problem-solving appearance"
+                };
+                
+                await generateRobotImage(moodMap[emotion.emotion] || moodMap.neutral);
+                
+                // Generate response
+                const robotResponse = await generateResponse(userMessage, emotion);
+                
+                // Add robot message to chat
+                setMessages(prev => [...prev, { 
+                    sender: 'robot', 
+                    text: robotResponse, 
+                    emotion: emotion.emotion 
+                }]);
+                
+                // Generate and play speech
+                await generateSpeech(robotResponse);
+                
+                setLoading(false);
+            };
+            
+            return (
+                <div className="app-container">
+                    <h1>Empathetic Robot Assistant</h1>
+                    
+                    <div className="robot-container">
+                        {robotImage ? (
+                            <img src={robotImage} alt="Robot" className="robot-image" />
+                        ) : (
+                            <div className="robot-image loading">Generating robot image...</div>
+                        )}
+                        
+                        {detectedEmotion && (
+                            <div className="emotion-indicator">
+                                I sense you're feeling: {detectedEmotion.emotion}
+                            </div>
+                        )}
+                        
+                        {audioUrl && (
+                            <div className="audio-control">
+                                <audio src={audioUrl} controls autoPlay></audio>
+                            </div>
+                        )}
+                    </div>
+                    
+                    <div className="chat-container" ref={chatContainerRef}>
+                        {messages.map((message, index) => (
+                            <div key={index} className={`message ${message.sender === 'user' ? 'user-message' : 'robot-message'}`}>
+                                <strong>{message.sender === 'user' ? 'You' : 'Robot'}:</strong> {message.text}
+                            </div>
+                        ))}
+                        
+                        {loading && <div className="loading">Robot is thinking...</div>}
+                    </div>
+                    
+                    <div className="input-container">
+                        <input
+                            type="text"
+                            className="message-input"
+                            value={inputValue}
+                            onChange={(e) => setInputValue(e.target.value)}
+                            onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+                            placeholder="Type your message here..."
+                        />
+                        <button className="send-button" onClick={handleSendMessage}>Send</button>
+                    </div>
+                </div>
+            );
+        };
+        
+        // Render the app
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
+
