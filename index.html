@@ -106,6 +106,37 @@
             color: #666;
             margin: 20px 0;
         }
+        
+        .voice-selector {
+            margin-top: 15px;
+            text-align: center;
+        }
+        
+        .voice-options {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        
+        .voice-option {
+            padding: 8px 15px;
+            background-color: #f0f0f0;
+            border: 1px solid #ddd;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        .voice-option:hover {
+            background-color: #e0e0e0;
+        }
+        
+        .voice-option.active {
+            background-color: #4caf50;
+            color: white;
+        }
     </style>
 </head>
 <body>
@@ -121,6 +152,15 @@
             "de-male", "de-female", "es-male", "es-female"
         ];
         
+        // Voice sample options
+        const voiceSamples = [
+            { id: "default", name: "Default Robot", description: "Standard robot voice" },
+            { id: "robot", name: "Custom Robot", description: "Friendly robot assistant", file: "/robot_voice_sample.mp3" },
+            { id: "morgan", name: "Morgan", description: "Deep authoritative voice", file: "/morgan_voice_sample.mp3" },
+            { id: "child", name: "Child", description: "Cheerful young voice", file: "/child_voice_sample.mp3" },
+            { id: "elderly", name: "Elder", description: "Wise gentle voice", file: "/elderly_voice_sample.mp3" }
+        ];
+        
         // Main App Component
         const App = () => {
             const [messages, setMessages] = React.useState([]);
@@ -132,6 +172,8 @@
             const [audioUrl, setAudioUrl] = React.useState(null);
             const [conversationHistory, setConversationHistory] = React.useState([]);
             const [patches, setPatches] = React.useState([]);
+            const [currentVoice, setCurrentVoice] = React.useState("default");
+            const [showVoiceOptions, setShowVoiceOptions] = React.useState(false);
             const chatContainerRef = React.useRef(null);
             
             // Load patches on component mount
@@ -211,6 +253,36 @@
                 }
             };
             
+            // Check if message is about changing voice
+            const checkForVoiceChangeRequest = async (message) => {
+                try {
+                    const completion = await websim.chat.completions.create({
+                        messages: [
+                            {
+                                role: "system",
+                                content: `Determine if the user is asking to change or modify the voice. 
+                                Respond directly with JSON, following this JSON schema, and no other text.
+                                {
+                                  "isVoiceChangeRequest": boolean,
+                                  "confidence": number // 0-1 scale
+                                }`
+                            },
+                            {
+                                role: "user",
+                                content: message
+                            }
+                        ],
+                        json: true
+                    });
+                    
+                    const result = JSON.parse(completion.content);
+                    return result.isVoiceChangeRequest && result.confidence > 0.7;
+                } catch (error) {
+                    console.error("Error detecting voice change request:", error);
+                    return false;
+                }
+            };
+            
             // Generate robot response
             const generateResponse = async (userMessage, emotion) => {
                 try {
@@ -227,11 +299,21 @@
                         messages: [
                             {
                                 role: "system",
-                                content: `You are an empathetic robot assistant. The user's detected emotion is: ${emotion.emotion} (confidence: ${emotion.confidence}).
+                                content: `You are an empathetic robot assistant with voice capabilities through text-to-speech. 
+                                The user's detected emotion is: ${emotion.emotion} (confidence: ${emotion.confidence}).
                                 ${emotion.suggestion}
+                                
+                                You can speak through text-to-speech and the user can hear your voice. You have multiple voice options and the user can ask you to change your voice.
+                                Your current voice is: ${
+                                    currentVoice === "default" ? "a standard robot voice" : 
+                                    voiceSamples.find(v => v.id === currentVoice)?.description || "a standard robot voice"
+                                }.
+                                
+                                If the user asks about changing your voice, inform them that you have several voice options available and show them the options.
+                                
                                 Keep your responses concise (under 100 words), helpful, and compassionate.
                                 If the user seems distressed, prioritize emotional support.
-                                Be conversational but don't pretend to be human - embrace your robot identity.`
+                                Be conversational and embrace your robot identity with voice capabilities.`
                             },
                             ...limitedHistory
                         ]
@@ -255,13 +337,25 @@
             // Generate speech for robot's response
             const generateSpeech = async (text) => {
                 try {
-                    // Select a random voice
-                    const randomVoice = voiceOptions[Math.floor(Math.random() * voiceOptions.length)];
+                    let result;
                     
-                    const result = await websim.textToSpeech({
-                        text: text,
-                        voice: randomVoice
-                    });
+                    // Use voice sample if selected, otherwise use standard TTS
+                    const selectedVoice = voiceSamples.find(v => v.id === currentVoice);
+                    
+                    if (currentVoice !== "default" && selectedVoice?.file) {
+                        // Use voice cloning with the sample
+                        result = await websim.textToSpeech({
+                            text: text,
+                            voice_sample: selectedVoice.file
+                        });
+                    } else {
+                        // Use standard voice
+                        const randomVoice = voiceOptions[Math.floor(Math.random() * voiceOptions.length)];
+                        result = await websim.textToSpeech({
+                            text: text,
+                            voice: randomVoice
+                        });
+                    }
                     
                     setAudioUrl(result.url);
                     return result.url;
@@ -269,6 +363,24 @@
                     console.error("Error generating speech:", error);
                     return null;
                 }
+            };
+            
+            // Handle voice change
+            const handleVoiceChange = (voiceId) => {
+                setCurrentVoice(voiceId);
+                setShowVoiceOptions(false);
+                
+                // Generate a confirmation message
+                const selectedVoice = voiceSamples.find(v => v.id === voiceId);
+                const confirmationMessage = `Voice changed to ${selectedVoice?.name || "Default"}. How does this sound?`;
+                
+                setMessages(prev => [...prev, { 
+                    sender: 'robot', 
+                    text: confirmationMessage
+                }]);
+                
+                // Generate speech with the new voice
+                generateSpeech(confirmationMessage);
             };
             
             // Handle user message submission
@@ -280,6 +392,15 @@
                 setMessages(prev => [...prev, { sender: 'user', text: userMessage }]);
                 setInputValue('');
                 setLoading(true);
+                
+                // Check if this is a voice change request
+                const isVoiceRequest = await checkForVoiceChangeRequest(userMessage);
+                
+                if (isVoiceRequest) {
+                    setShowVoiceOptions(true);
+                    setLoading(false);
+                    return;
+                }
                 
                 // Detect emotion
                 const emotion = await detectEmotion(userMessage);
@@ -319,7 +440,7 @@
                     
                     <div className="robot-container">
                         {robotImage ? (
-                            <img src={robotImage} alt="Robot" className="robot-image" />
+                            <img src={robotImage || "/robot_icon.png"} alt="Robot" className="robot-image" />
                         ) : (
                             <div className="robot-image loading">Generating robot image...</div>
                         )}
@@ -335,6 +456,12 @@
                                 <audio src={audioUrl} controls autoPlay></audio>
                             </div>
                         )}
+                        
+                        {currentVoice !== "default" && (
+                            <div className="voice-indicator">
+                                Current voice: {voiceSamples.find(v => v.id === currentVoice)?.name}
+                            </div>
+                        )}
                     </div>
                     
                     <div className="chat-container" ref={chatContainerRef}>
@@ -345,6 +472,23 @@
                         ))}
                         
                         {loading && <div className="loading">Robot is thinking...</div>}
+                        
+                        {showVoiceOptions && (
+                            <div className="voice-selector">
+                                <div>Please select a voice:</div>
+                                <div className="voice-options">
+                                    {voiceSamples.map(voice => (
+                                        <div 
+                                            key={voice.id} 
+                                            className={`voice-option ${currentVoice === voice.id ? 'active' : ''}`}
+                                            onClick={() => handleVoiceChange(voice.id)}
+                                        >
+                                            {voice.name}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
                     
                     <div className="input-container">
@@ -368,4 +512,3 @@
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
 </html>
-
